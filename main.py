@@ -1,28 +1,30 @@
 import nflreadpy as nfl
 import polars as pl
 
-def calculate_entertainment_score(row):
+def calculate_entertainment_rating(row: dict) -> int:
 
     # We want high total points and low difference.
-    total_points = row["home_score"] + row["away_score"]
     diff = abs(row["home_score"] - row["away_score"])
-    score = total_points - diff
+    rating = row["total"] / 2 - diff
 
     # Overtime games get a huge bonus.
     if row["overtime"] == 1:
-        score = score + 100
+        rating = rating + 100
 
     # Div games get a small bonus.
     if row["div_game"] == 1:
-        score = score + 10
+        rating = rating + 10
 
     # Below freezing gets a small bonus.
-    if (row["temp"] < 32) & (row["roof"] != "closed"):
-        score = score + 10
-
-    return score
+    temp = int(99 if row["temp"] is None else row["temp"])
+    if (temp < 32) & (row["roof"] != ("closed" or "dome")):
+        rating = rating + 10
+    print(row["home_team"], row["away_team"], row["home_score"], row["away_score"], row["total"], row["overtime"],
+          row["div_game"], row["temp"], row["roof"], rating)
+    return rating
 
 def post_to_threads(message):
+    #TODO
     print("Posting to Threads:")
     print(message)
 
@@ -47,31 +49,29 @@ def main():
 
     # Filter for last week
     games = games.filter(pl.col("week") == last_week)
-    print(games.unique("game_type"))
-    print(games)
+
     if games.shape[0] == 0:
         print(f"No games found for Week {last_week}.")
         return
 
     # Initialize column with nulls
     games = games.with_columns(
-        pl.lit(None).cast(pl.Int64).alias("entertainment_score")
+        pl.lit(None).cast(pl.Float64).alias("entertainment_rating")
     )
-
+    print("Home, Away, Home Score, Away Score, Total, Overtime, Div Game, Temp, Roof, Entertainment Rating")
     # Apply function row-wise
     games = games.with_columns(
-        pl.col("entertainment_score").map_elements(
-            calculate_entertainment_score,
-            return_dtype=pl.Int64,
-            strategy="threading"
-        ).alias("entertainment_score")
+        pl.struct(pl.all()).map_elements(
+            calculate_entertainment_rating,
+            return_dtype=pl.Float64,
+        ).alias("entertainment_rating")
     )
 
     # Get the max value first
-    max_score = games["entertainment_score"].max()
+    max_score = games["entertainment_rating"].max()
 
     # Find first row index with that max value
-    best_idx = games["entertainment_score"].to_numpy().argmax()
+    best_idx = games["entertainment_rating"].to_numpy().argmax()
 
     # Get the row as dict
     best_game = games.row(best_idx, named=True)
@@ -81,7 +81,7 @@ def main():
     away_team = best_game["away_team"]
 
     message = (
-        f"🏈 Most Entertaining Game of Week {last_week}, {year}-{year+1} season 🏈\n\n"
+        f"🏈 Most entertaining game of Week {last_week}, {year}-{year+1} Season 🏈\n\n"
         f"{away_team} - {home_team}\n\n"
         f"#NFL #Week{last_week} #GoodGameNFL"
     )
